@@ -20,9 +20,10 @@ def db_path() -> Path:
 def connect(path: Path | None = None) -> sqlite3.Connection:
     p = path or db_path()
     p.parent.mkdir(parents=True, exist_ok=True)
-    conn = sqlite3.connect(str(p), check_same_thread=False)
+    conn = sqlite3.connect(str(p), check_same_thread=False, timeout=15.0)
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA foreign_keys = ON")
+    conn.execute("PRAGMA busy_timeout = 15000")
     return conn
 
 
@@ -156,6 +157,35 @@ CREATE TABLE IF NOT EXISTS flow_locks (
   since TEXT NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS trays (
+  id INTEGER PRIMARY KEY,
+  tray_code TEXT NOT NULL UNIQUE,
+  stack_id INTEGER NOT NULL REFERENCES finish_stacks(id),
+  grains_capacity INTEGER NOT NULL,
+  status TEXT NOT NULL DEFAULT '待贴标',
+  label_id INTEGER,
+  lane TEXT DEFAULT '',
+  created_at TEXT NOT NULL,
+  occupied_at TEXT DEFAULT ''
+);
+
+CREATE TABLE IF NOT EXISTS tray_labels (
+  id INTEGER PRIMARY KEY,
+  label_code TEXT NOT NULL UNIQUE,
+  tray_id INTEGER NOT NULL REFERENCES trays(id),
+  order_code TEXT NOT NULL,
+  customer TEXT NOT NULL,
+  grains_out INTEGER NOT NULL,
+  lane TEXT NOT NULL DEFAULT '',
+  status TEXT NOT NULL DEFAULT '草稿',
+  win INTEGER NOT NULL DEFAULT 0,
+  operator TEXT DEFAULT '',
+  note TEXT DEFAULT '',
+  created_at TEXT NOT NULL,
+  formalized_at TEXT DEFAULT '',
+  ship_order_id INTEGER
+);
+
 CREATE TABLE IF NOT EXISTS policy_audit (
   id INTEGER PRIMARY KEY,
   actor TEXT NOT NULL,
@@ -171,6 +201,9 @@ CREATE INDEX IF NOT EXISTS idx_aperture_blank ON aperture_picks(blank_id, mode);
 CREATE INDEX IF NOT EXISTS idx_steam_blank ON steam_batches(blank_id, closed);
 CREATE INDEX IF NOT EXISTS idx_stacks_blank ON finish_stacks(blank_id);
 CREATE INDEX IF NOT EXISTS idx_ship_stack ON ship_orders(stack_id);
+CREATE INDEX IF NOT EXISTS idx_trays_status ON trays(status);
+CREATE INDEX IF NOT EXISTS idx_labels_tray ON tray_labels(tray_id, status);
+CREATE INDEX IF NOT EXISTS idx_labels_ship ON tray_labels(ship_order_id);
 """
 
 
@@ -225,6 +258,8 @@ def load_seed(conn: sqlite3.Connection, path: Path | None = None) -> None:
         ("steam_batches", "steam_batches"),
         ("finish_stacks", "finish_stacks"),
         ("ship_orders", "ship_orders"),
+        ("trays", "trays"),
+        ("tray_labels", "tray_labels"),
     ):
         rows = data.get(key, [])
         if rows and conn.execute(f"SELECT COUNT(*) AS c FROM {table}").fetchone()["c"] == 0:

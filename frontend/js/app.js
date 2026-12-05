@@ -75,6 +75,8 @@ createApp({
       <button class="nav-btn" :class="{active: tab==='aperture'}" @click="setTab('aperture')">孔径检选</button>
       <button class="nav-btn" :class="{active: tab==='steam'}" @click="setTab('steam')">蒸煮消毒</button>
       <button class="nav-btn" :class="{active: tab==='stack'}" @click="setTab('stack')">成品垛位</button>
+      <button class="nav-btn" :class="{active: tab==='label'}" @click="setTab('label')">月台贴标</button>
+      <button class="nav-btn" :class="{active: tab==='tray'}" @click="setTab('tray')">托盘占有</button>
       <button class="nav-btn" :class="{active: tab==='ship'}" @click="setTab('ship')">出库扣粒</button>
       <button class="nav-btn" :class="{active: tab==='book'}" @click="setTab('book')">手册空桩</button>
       <button class="nav-btn" style="margin-top:auto" @click="logout">退出</button>
@@ -86,6 +88,8 @@ createApp({
         <div class="stat"><span>已封存</span><strong>{{dash.float_sealed}}</strong></div>
         <div class="stat"><span>正式检选</span><strong>{{dash.formal_picks}}</strong></div>
         <div class="stat"><span>在垛粒</span><strong>{{dash.grains_in_yard}}</strong></div>
+        <div class="stat"><span>托盘/已贴出</span><strong>{{dash.trays_total || 0}} / {{dash.trays_labeled || 0}}</strong></div>
+        <div class="stat"><span>贴标 草/正/废</span><strong>{{dash.tray_label_drafts || 0}} / {{dash.tray_label_formal || 0}} / {{dash.tray_label_void || 0}}</strong></div>
         <p style="margin-top:.8rem;font-size:.88rem;line-height:1.55;color:#3d4f45">{{dash.blurb}}</p>
         <p style="margin-top:.5rem;font-size:.85rem;color:#5a6b60">主链：冲坯 → 浮选封存 → 孔径检选 → 蒸煮消毒 → 成品垛位 → 出库扣粒</p>
       </div>
@@ -94,6 +98,8 @@ createApp({
       <ViewApertureDesk v-if="tab==='aperture'" :can-write="canWrite" />
       <ViewSteamDesk v-if="tab==='steam'" :can-write="canWrite" />
       <ViewStackDesk v-if="tab==='stack'" :can-write="canWrite" :dash="dash" />
+      <ViewLabelDesk v-if="tab==='label'" :can-write="canWrite" />
+      <ViewTrayDesk v-if="tab==='tray'" :can-write="canWrite" :dash="dash" />
       <ViewShipDesk v-if="tab==='ship'" :can-write="canWrite" />
       <ViewHandbookPanel v-if="tab==='book'" />
     </main>
@@ -105,6 +111,8 @@ createApp({
   .component("ViewApertureDesk", ViewApertureDesk)
   .component("ViewSteamDesk", ViewSteamDesk)
   .component("ViewStackDesk", ViewStackDesk)
+  .component("ViewLabelDesk", ViewLabelDesk)
+  .component("ViewTrayDesk", ViewTrayDesk)
   .component("ViewShipDesk", ViewShipDesk)
   .component("ViewHandbookPanel", ViewHandbookPanel)
   .mount("#app");

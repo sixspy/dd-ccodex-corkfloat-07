@@ -17,6 +17,7 @@ from backend import (
     density_stub,
     float_seal_flow,
     identity,
+    label_flow,
     mutex,
     optic_stub,
     reports_svc,
@@ -24,6 +25,7 @@ from backend import (
     stack_flow,
     steam_flow,
     store,
+    tray_flow,
 )
 from backend.db import bootstrap
 from backend.rules import RuleError
@@ -33,18 +35,40 @@ FRONTEND = ROOT / "frontend"
 
 app = FastAPI(title="软木塞浮选分选台", version="1.0.0")
 _conn: sqlite3.Connection | None = None
+_conn_path: str | None = None
 
 
 def conn() -> sqlite3.Connection:
-    global _conn
-    if _conn is None:
+    global _conn, _conn_path
+    from backend.db import db_path
+
+    target = str(db_path())
+    if _conn is None or _conn_path != target:
+        if _conn is not None:
+            _conn.close()
         _conn = bootstrap()
+        _conn_path = target
     return _conn
 
 
 @app.on_event("startup")
 def _startup() -> None:
+    # 测试场景下每个模块独立库：startup 强制按当前 CORKFLOAT_DB 重新引导。
+    global _conn, _conn_path
+    if _conn is not None:
+        _conn.close()
+    _conn = None
+    _conn_path = None
     conn()
+
+
+def reset_conn() -> None:
+    """测试钩子：丢弃单例连接，下一次 conn() 按当前环境重新建库。"""
+    global _conn, _conn_path
+    if _conn is not None:
+        _conn.close()
+    _conn = None
+    _conn_path = None
 
 
 def _token(authorization: str | None = None, x_token: str | None = None) -> str | None:
@@ -410,6 +434,92 @@ def api_ship(
 def api_ship_list(authorization: str | None = Header(None), x_token: str | None = Header(None)):
     _user(authorization, x_token)
     return {"ok": True, "items": ship_flow.list_orders(conn())}
+
+
+class TrayBody(BaseModel):
+    tray_code: str
+    stack_id: int
+    grains_capacity: int
+    lane: str = ""
+
+
+@app.post("/api/trays")
+def api_tray_register(
+    body: TrayBody,
+    authorization: str | None = Header(None),
+    x_token: str | None = Header(None),
+):
+    u = _user(authorization, x_token, write=True)
+    item = tray_flow.register_tray(
+        conn(),
+        tray_code=body.tray_code,
+        stack_id=body.stack_id,
+        grains_capacity=body.grains_capacity,
+        lane=body.lane,
+        operator=u["username"],
+    )
+    return {"ok": True, "item": item}
+
+
+@app.get("/api/trays")
+def api_tray_list(
+    status: str | None = None,
+    authorization: str | None = Header(None),
+    x_token: str | None = Header(None),
+):
+    _user(authorization, x_token)
+    return {"ok": True, "items": tray_flow.list_trays(conn(), status)}
+
+
+class LabelDraftBody(BaseModel):
+    label_code: str
+    tray_id: int
+    order_code: str
+    customer: str
+    grains_out: int
+    lane: str = ""
+    note: str = ""
+
+
+@app.post("/api/tray/labels")
+def api_label_draft(
+    body: LabelDraftBody,
+    authorization: str | None = Header(None),
+    x_token: str | None = Header(None),
+):
+    u = _user(authorization, x_token, write=True)
+    item = label_flow.create_label_draft(
+        conn(),
+        label_code=body.label_code,
+        tray_id=body.tray_id,
+        order_code=body.order_code,
+        customer=body.customer,
+        grains_out=body.grains_out,
+        lane=body.lane,
+        note=body.note,
+        operator=u["username"],
+    )
+    return {"ok": True, "item": item}
+
+
+@app.post("/api/tray/labels/{label_id}/formal")
+def api_label_formal(
+    label_id: int,
+    authorization: str | None = Header(None),
+    x_token: str | None = Header(None),
+):
+    u = _user(authorization, x_token, write=True)
+    return {"ok": True, "item": label_flow.formalize_label(conn(), label_id, u["username"])}
+
+
+@app.get("/api/tray/labels")
+def api_label_list(
+    tray_id: int | None = None,
+    authorization: str | None = Header(None),
+    x_token: str | None = Header(None),
+):
+    _user(authorization, x_token)
+    return {"ok": True, "items": label_flow.list_labels(conn(), tray_id)}
 
 
 @app.get("/api/stubs/density")

@@ -43,6 +43,15 @@ const CorkApi = {
   stackPlace(body) { return this.json('/api/stacks', { method: 'POST', body: JSON.stringify(body) }); },
   ship(body) { return this.json('/api/ship/orders', { method: 'POST', body: JSON.stringify(body) }); },
   ships() { return this.json('/api/ship/orders'); },
+  trays(status) {
+    const q = status ? `?status=${encodeURIComponent(status)}` : '';
+    return this.json('/api/trays' + q);
+  },
+  trayRegister(body) { return this.json('/api/trays', { method: 'POST', body: JSON.stringify(body) }); },
+  labelDrafts() { return this.json('/api/tray/labels'); },
+  labelDraft(body) { return this.json('/api/tray/labels', { method: 'POST', body: JSON.stringify(body) }); },
+  labelFormal(id) { return this.json(`/api/tray/labels/${id}/formal`, { method: 'POST' }); },
+  locks() { return this.json('/api/locks'); },
   stubs() { return Promise.all([this.json('/api/stubs/density'), this.json('/api/stubs/optic')]); },
   handbook() { return this.json('/api/handbook'); },
   blankDetail(id) { return this.json(`/api/blanks/${id}`); },

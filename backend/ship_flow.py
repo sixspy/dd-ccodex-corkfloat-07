@@ -5,6 +5,7 @@ import sqlite3
 from datetime import datetime, timezone
 from typing import Any
 
+from backend import mutex
 from backend.policy import audit, require_ship_from_stack
 from backend.rules import RuleError
 
@@ -15,6 +16,24 @@ def _now() -> str:
 
 def list_orders(conn: sqlite3.Connection) -> list[dict[str, Any]]:
     return [dict(r) for r in conn.execute("SELECT * FROM ship_orders ORDER BY id DESC").fetchall()]
+
+
+def _assert_tray_label_mutex(conn: sqlite3.Connection, stack_id: int) -> None:
+    """垛位若已挂待贴标/已贴出托盘，直扣路径同样受托盘贴标互斥约束。"""
+    rows = conn.execute(
+        "SELECT id, status FROM trays WHERE stack_id=?", (stack_id,)
+    ).fetchall()
+    for r in rows:
+        if r["status"] == "已贴出":
+            raise RuleError(
+                f"托盘贴标互斥：托盘{r['id']}已贴标占有出库，该垛须走贴标单核销，禁止直扣"
+            )
+        lock = conn.execute(
+            "SELECT holder FROM flow_locks WHERE lock_key=?",
+            (mutex.tray_lock_key(int(r["id"])),),
+        ).fetchone()
+        if lock:
+            raise RuleError(f"托盘贴标互斥：托盘{r['id']}贴标占有中，禁止并发直扣库位")
 
 
 def ship_deduct(
@@ -29,6 +48,7 @@ def ship_deduct(
     if grains_out <= 0:
         raise RuleError("出库粒数须大于零")
     require_ship_from_stack(conn, stack_id, grains_out)
+    _assert_tray_label_mutex(conn, stack_id)
     dup = conn.execute("SELECT id FROM ship_orders WHERE order_code=?", (order_code,)).fetchone()
     if dup:
         raise RuleError("出库单号重复")

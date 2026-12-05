@@ -24,6 +24,19 @@ def dashboard(conn: sqlite3.Connection) -> dict[str, Any]:
     open_float = conn.execute(
         "SELECT COUNT(*) AS c FROM float_runs WHERE status='浮选中'"
     ).fetchone()["c"]
+    trays_total = conn.execute("SELECT COUNT(*) AS c FROM trays").fetchone()["c"]
+    trays_labeled = conn.execute(
+        "SELECT COUNT(*) AS c FROM trays WHERE status='已贴出'"
+    ).fetchone()["c"]
+    label_drafts = conn.execute(
+        "SELECT COUNT(*) AS c FROM tray_labels WHERE status='草稿'"
+    ).fetchone()["c"]
+    label_formal = conn.execute(
+        "SELECT COUNT(*) AS c FROM tray_labels WHERE status='正式'"
+    ).fetchone()["c"]
+    label_void = conn.execute(
+        "SELECT COUNT(*) AS c FROM tray_labels WHERE status='作废'"
+    ).fetchone()["c"]
     return {
         "blanks": blanks,
         "float_sealed": sealed,
@@ -31,6 +44,11 @@ def dashboard(conn: sqlite3.Connection) -> dict[str, Any]:
         "stacks": stacks,
         "grains_in_yard": grains_left,
         "open_float_runs": open_float,
+        "trays_total": trays_total,
+        "trays_labeled": trays_labeled,
+        "tray_label_drafts": label_drafts,
+        "tray_label_formal": label_formal,
+        "tray_label_void": label_void,
         "stages": PROCESS_STAGES,
         "blurb": DOMAIN_BLURB.strip(),
     }

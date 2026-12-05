@@ -2,25 +2,25 @@
 from __future__ import annotations
 
 import os
-import tempfile
-from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
 
-_tmp = tempfile.NamedTemporaryFile(suffix=".db", delete=False)
-_tmp.close()
-os.environ["CORKFLOAT_DB"] = _tmp.name
+from tests.conftest import isolated_db_path
 
-from app import app  # noqa: E402
+DB_PATH = isolated_db_path("smoke")
+os.environ["CORKFLOAT_DB"] = str(DB_PATH)
+
+from app import app, reset_conn  # noqa: E402
 from backend.db import bootstrap  # noqa: E402
 
 
 @pytest.fixture(scope="module")
 def client():
-    bootstrap()
+    bootstrap(DB_PATH)
     with TestClient(app) as c:
         yield c
+    reset_conn()
 
 
 def _login(client: TestClient, user="corker", password="float-demo") -> dict:

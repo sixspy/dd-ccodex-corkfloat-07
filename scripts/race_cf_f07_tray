@@ -1,0 +1,160 @@
+#!/usr/bin/env python3
+"""race_cf_f07_tray · 同托盘双路抢贴标出库并发复现脚本（corkfloat-07）。
+
+在独立临时库上播种一个成品垛与托盘，开两路贴标草案后用线程同刻升正，
+打印「托盘贴标互斥」裁定结果：恰一胜、余者败方作废留痕、正式出库只写
+一次、库位只扣一次。用于人工核验夹具「双路同托贴标双成」已被封死。
+
+用法：
+    python scripts/race_cf_f07_tray [--racers N] [--db PATH] [--keep]
+"""
+from __future__ import annotations
+
+import argparse
+import os
+import sys
+import tempfile
+import threading
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+
+from backend import label_flow, mutex, tray_flow  # noqa: E402
+from backend.db import bootstrap, connect  # noqa: E402
+from backend.rules import RuleError  # noqa: E402
+
+
+def _print(title: str) -> None:
+    print(f"\n=== {title} ===")
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser(description="corkfloat-07 托盘贴标互斥并发复现")
+    ap.add_argument("--racers", type=int, default=2, help="并发拣货路数（默认 2）")
+    ap.add_argument("--db", type=str, default="", help="指定 SQLite 路径（默认临时库）")
+    ap.add_argument("--grains", type=int, default=120, help="每路贴标粒数")
+    ap.add_argument("--keep", action="store_true", help="保留临时库（默认跑完删除）")
+    args = ap.parse_args()
+
+    if args.db:
+        db_path = Path(args.db)
+    else:
+        fd, raw = tempfile.mkstemp(prefix="race_cf_f07_tray_", suffix=".db")
+        os.close(fd)
+        db_path = Path(raw)
+    os.environ["CORKFLOAT_DB"] = str(db_path)
+
+    admin = bootstrap(db_path)
+    stack = admin.execute("SELECT * FROM finish_stacks ORDER BY id LIMIT 1").fetchone()
+    if not stack:
+        print("种子库无成品垛位，无法演示。")
+        return 2
+    stack_id = int(stack["id"])
+    remain_before = int(stack["grain_remain"])
+
+    tray = tray_flow.register_tray(
+        admin,
+        tray_code=f"TR-RACE-{os.getpid()}",
+        stack_id=stack_id,
+        grains_capacity=args.grains * max(args.racers, 1),
+        operator="race-script",
+        lane="月台对讲线",
+    )
+    tray_id = int(tray["id"])
+
+    label_ids: list[int] = []
+    for i in range(args.racers):
+        d = label_flow.create_label_draft(
+            admin,
+            label_code=f"LB-RACE-{i:02d}-{os.getpid()}",
+            tray_id=tray_id,
+            order_code=f"SH-RACE-{i:02d}-{os.getpid()}",
+            customer=f"客户{i}",
+            grains_out=args.grains,
+            lane=f"{'甲' if i % 2 == 0 else '乙'}路{i}",
+            operator="race-script",
+        )
+        label_ids.append(int(d["id"]))
+
+    _print(f"双路同抢托盘 {tray_id}（{args.racers} 路并发，每路 {args.grains} 粒）")
+    barrier = threading.Barrier(args.racers)
+
+    def racer(label_id: int) -> dict:
+        conn = connect(db_path)
+        barrier.wait()
+        try:
+            item = label_flow.formalize_label(conn, label_id, f"racer-{label_id}")
+            return {"label_id": label_id, "ok": True, "status": item["status"]}
+        except RuleError as e:
+            return {"label_id": label_id, "ok": False, "error": str(e)}
+        finally:
+            conn.close()
+
+    from concurrent.futures import ThreadPoolExecutor
+
+    with ThreadPoolExecutor(max_workers=args.racers) as pool:
+        results = list(pool.map(racer, label_ids))
+
+    wins = [r for r in results if r["ok"]]
+    losses = [r for r in results if not r["ok"]]
+    for r in results:
+        print(
+            f"贴标 {r['label_id']}: "
+            + ("胜方·正式贴标" if r["ok"] else f"败方·整单失败（{r['error']}）")
+        )
+
+    _print("台账核验")
+    formal_n = admin.execute(
+        "SELECT COUNT(*) c FROM tray_labels WHERE tray_id=? AND status='正式'", (tray_id,)
+    ).fetchone()["c"]
+    void_n = admin.execute(
+        "SELECT COUNT(*) c FROM tray_labels WHERE tray_id=? AND status='作废'", (tray_id,)
+    ).fetchone()["c"]
+    ship_n = admin.execute(
+        """
+        SELECT COUNT(*) c FROM ship_orders o
+        JOIN tray_labels l ON l.ship_order_id=o.id WHERE l.tray_id=?
+        """,
+        (tray_id,),
+    ).fetchone()["c"]
+    remain_after = int(
+        admin.execute("SELECT grain_remain FROM finish_stacks WHERE id=?", (stack_id,)).fetchone()[
+            "grain_remain"
+        ]
+    )
+    lock_left = admin.execute(
+        "SELECT COUNT(*) c FROM flow_locks WHERE lock_key=?",
+        (mutex.tray_lock_key(tray_id),),
+    ).fetchone()["c"]
+    tray_now = tray_flow.get_tray(admin, tray_id)
+
+    print(f"胜方数            : {len(wins)}（要求恰为 1）")
+    print(f"败方数            : {len(losses)}（要求 {args.racers - 1}）")
+    print(f"正式贴标单        : {formal_n}（不可双签）")
+    print(f"作废留痕草案      : {void_n}")
+    print(f"正式出库签        : {ship_n}（败方假已出时此项会 >1）")
+    print(f"库位扣减          : {remain_before - remain_after}（要求恰 {args.grains}，库假双扣会翻倍）")
+    print(f"托盘状态/占有     : {tray_now['status']} / label_id={tray_now['label_id']}")
+    print(f"残留互斥锁        : {lock_left}（要求 0）")
+
+    ok = (
+        len(wins) == 1
+        and len(losses) == args.racers - 1
+        and formal_n == 1
+        and void_n == args.racers - 1
+        and ship_n == 1
+        and remain_before - remain_after == args.grains
+        and lock_left == 0
+        and tray_now["status"] == "已贴出"
+    )
+    _print("结论：" + ("PASS · 托盘贴标互斥成立，无双胜出库" if ok else "FAIL · 出现双成/假账"))
+    if not args.keep and not args.db:
+        db_path.unlink(missing_ok=True)
+    else:
+        print(f"库保留于: {db_path}")
+    return 0 if ok else 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
